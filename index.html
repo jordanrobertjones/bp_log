@@ -414,7 +414,7 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
 
   /* Medication start events shown on the chart even without a BP reading that day */
   const MED_EVENTS = [
-    { d: "2026-12-08", t: "00:58", label: "Started olmesartan 40 mg at bedtime", detail: "Started olmesartan 40 mg at bedtime — first dose taken about 12:58 AM on Tuesday, December 8, 2026 (the night of December 7–8)." }
+    { d: "2026-12-04", label: "Olmesartan started, 40 mg at bedtime, Dec 4", detail: "Olmesartan started, 40 mg at bedtime, Dec 4 — first dose taken the night of Friday, December 4, 2026, reported Saturday, December 5 at 12:26 AM with photos of the olmesartan bottle." }
   ];
   MED_EVENTS.forEach((e) => { e.ms = msOf(e.d); });
 
@@ -610,7 +610,7 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       const t1 = mk("text", { x: lx + (nearRight ? -6 : 6), y: T + 37, "text-anchor": anchor, "font-size": 11, fill: C.med, "font-weight": 700 }, svg);
       t1.textContent = "◆ Olmesartan started";
       const t2 = mk("text", { x: lx + (nearRight ? -6 : 6), y: T + 51, "text-anchor": anchor, "font-size": 10.5, fill: C.text }, svg);
-      t2.textContent = "40 mg at bedtime · Dec 8";
+      t2.textContent = "40 mg at bedtime · Dec 4";
     });
 
     // segments with gaps for missing data
@@ -731,7 +731,7 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
 
     const st = statsFor(rows);
     $("#chartSub").textContent = st.n + " readings · " + fmtDs(st.from) + " – " + fmtDs(st.to) +
-      (evts.length ? " · ◆ olmesartan started Dec 8" : "") +
+      (evts.length ? " · ◆ olmesartan started Dec 4" : "") +
       (state.theme !== "all" ? " · theme: " + THEME_LABEL[state.theme] : "");
     $("#chartTitle").textContent = rangeLabel() + (state.theme !== "all" ? " — " + THEME_LABEL[state.theme] : "");
     renderMedBanner();
@@ -741,16 +741,16 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     const el = $("#medBanner");
     if (!el) return;
     const evts = eventsInRange(state.from, state.to);
-    // Always surface the Dec 8 start just below the chart so it is visible even in narrow ranges;
+    // Always surface the Dec 4 start just below the chart so it is visible even in narrow ranges;
     // when it is inside the range it is also drawn as a line on the chart itself.
     const show = evts.length ? evts : MED_EVENTS;
     const inRange = evts.length > 0;
     el.innerHTML = show.map((e) =>
       '<div class="med-banner" role="note" aria-label="Medication change">' +
       '<span class="diamond" aria-hidden="true">◆</span>' +
-      '<div style="flex:1;min-width:0"><div class="mb-title">' + esc(e.label) + (inRange ? "" : ' <span style="font-weight:400;color:var(--ink-2)">(outside this range — extend To date to Dec 8 to see it on the chart)</span>') + '</div>' +
+      '<div style="flex:1;min-width:0"><div class="mb-title">' + esc(e.label) + (inRange ? "" : ' <span style="font-weight:400;color:var(--ink-2)">(outside this range — extend To date to Dec 4 to see it on the chart)</span>') + '</div>' +
       '<div class="mb-detail">' + esc(e.detail) + '</div></div>' +
-      '<span class="mb-date">Tue, Dec 8, 2026<br>12:58 AM</span>' +
+      '<span class="mb-date">Fri, Dec 4, 2026<br>Reported Dec 5, 12:26 AM</span>' +
       '</div>'
     ).join("");
   }
@@ -1319,9 +1319,9 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
 
   /* ---------- init ---------- */
   $("#fromDate").value = state.from; $("#toDate").value = state.to;
-  $("#dataLine").textContent = BP_ROWS.length + " readings · " + fmtD(MIN_D) + " – " + fmtD(MAX_D) + " · " + BP_NOTES.length + " unique notes · ◆ olmesartan started Dec 8, 2026";
+  $("#dataLine").textContent = BP_ROWS.length + " readings · " + fmtD(MIN_D) + " – " + fmtD(MAX_D) + " · " + BP_NOTES.length + " unique notes · ◆ olmesartan started Dec 4, 2026";
   $("#foot").innerHTML = "Built from the blood pressure log: <code>" + BP_ROWS.length + "</code> readings, <code>" +
-    fmtD(MIN_D) + "</code> through <code>" + fmtD(MAX_D) + "</code>, plus a medication marker on <code>Dec 8, 2026</code> for starting olmesartan 40 mg at bedtime. Note themes and sentiment are keyword guesses from the log's own notes — take them as a lens, not a diagnosis. " +
+    fmtD(MIN_D) + "</code> through <code>" + fmtD(MAX_D) + "</code>, plus a medication marker on <code>Dec 4, 2026</code> for olmesartan started, 40 mg at bedtime. Note themes and sentiment are keyword guesses from the log's own notes — take them as a lens, not a diagnosis. " +
     "Pulse was recorded on <code>" + BP_ROWS.filter((r) => r.p != null).length + "</code> readings; times on <code>" + BP_ROWS.filter((r) => r.t).length + "</code>.";
   renderAll();
 })();
