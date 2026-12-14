@@ -488,8 +488,10 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     const rows = rowsInRange(state.from, state.to, state.theme)
       .filter(() => true).sort((a, b) => (a.ms - b.ms) || (a.t || "").localeCompare(b.t || "") || (a.i - b.i));
     const wrap = $("#chartWrap"), svg = $("#chart"), tip = $("#chartTip");
-    const W = Math.max(300, wrap.clientWidth), H = W < 560 ? 300 : 360;
-    const L = 46, R = state.showPulse ? 48 : 16, T = 12, B = 34;
+    const W = Math.max(300, wrap.clientWidth);
+    let H = W < 560 ? 300 : 360;
+    const L = 46, R = state.showPulse ? 48 : 16, B = 34;
+    let T = 12; // grows when medication labels need a strip above the plot
     const pw = W - L - R, ph = H - T - B;
     svg.setAttribute("width", W); svg.setAttribute("height", H);
     svg.setAttribute("viewBox", "0 0 " + W + " " + H);
@@ -533,6 +535,38 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     const padR = evts.length ? pad + 864e5 * 4 : pad;
     const x0 = lo - pad, x1 = hi0 + padR;
     const X = (ms) => L + ((ms - x0) / (x1 - x0)) * pw;
+
+    // Medication start events: dashed line + diamond in the plot, but the
+    // text labels sit in a reserved strip above the plot so they never
+    // cover the curves or dots. Lay the labels out first (stacking a
+    // second row when they would overlap, as on a phone), then shift the
+    // plot down by the strip height; plot height itself is unchanged.
+    const placedLabels = [];
+    const medLabels = [];
+    evts.forEach((e) => {
+      const ex = X(e.ms);
+      if (ex < L - 2 || ex > W - R + 2) return;
+      const title = "◆ " + e.title;
+      const bw = Math.min(pw, Math.max(168, Math.ceil(Math.max(title.length * 6.7, e.sub.length * 6.4) + 14))), bh = 36;
+      const bx = Math.max(L, Math.min(ex + 10, W - R - bw));
+      let level = 0;
+      while (placedLabels.some((p) => p.level === level && bx < p.x + p.w + 4 && bx + bw + 4 > p.x)) level++;
+      placedLabels.push({ x: bx, w: bw, level });
+      medLabels.push({ ex, x: bx, y: 6 + level * (bh + 6), w: bw, h: bh, title, sub: e.sub });
+    });
+    if (medLabels.length) {
+      const labelRows = Math.max.apply(null, medLabels.map((lb) => (lb.y - 6) / (lb.h + 6))) + 1;
+      const stripH = labelRows * 36 + (labelRows - 1) * 6 + 12;
+      T += stripH;
+      H += stripH;
+      svg.setAttribute("height", H);
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      medLabels.forEach((lb) => {
+        mk("line", { x1: lb.ex, y1: T, x2: lb.ex, y2: T + ph, stroke: C.med, "stroke-width": 1.8, "stroke-dasharray": "6,4", opacity: 0.95 }, svg);
+        // diamond at top of line
+        mk("path", { d: "M" + lb.ex + " " + (T + 2) + " L" + (lb.ex + 7) + " " + (T + 10) + " L" + lb.ex + " " + (T + 18) + " L" + (lb.ex - 7) + " " + (T + 10) + " Z", fill: C.med, stroke: dark ? "#161b21" : "#ffffff", "stroke-width": 1.2 }, svg);
+      });
+    }
 
     let vals = [];
     if (state.showSys) vals = vals.concat(rows.map((r) => r.s));
@@ -597,26 +631,6 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
         "stroke-width": r.strong ? 1 : 1, "stroke-dasharray": r.strong ? "5,4" : "2,3", opacity: r.strong ? 0.55 : 0.9 }, svg);
       const t = mk("text", { x: L + 3, y: Y(r.v) - 4, "font-size": 10, fill: C.text }, svg);
       t.textContent = r.label;
-    });
-
-    // medication start events: vertical dashed line + label
-    const placedLabels = [];
-    const medLabels = [];
-    evts.forEach((e) => {
-      const ex = X(e.ms);
-      if (ex < L - 2 || ex > W - R + 2) return;
-      mk("line", { x1: ex, y1: T, x2: ex, y2: T + ph, stroke: C.med, "stroke-width": 1.8, "stroke-dasharray": "6,4", opacity: 0.95 }, svg);
-      // diamond at top of line
-      mk("path", { d: "M" + ex + " " + (T + 2) + " L" + (ex + 7) + " " + (T + 10) + " L" + ex + " " + (T + 18) + " L" + (ex - 7) + " " + (T + 10) + " Z", fill: C.med, stroke: dark ? "#161b21" : "#ffffff", "stroke-width": 1.2 }, svg);
-      // label background, sized to its text and kept inside the plot;
-      // stagger down a row when labels would otherwise overlap
-      const title = "◆ " + e.title;
-      const bw = Math.min(pw, Math.max(168, Math.ceil(Math.max(title.length * 6.7, e.sub.length * 6.4) + 14))), bh = 36;
-      const bx = Math.max(L, Math.min(ex + 10, W - R - bw));
-      let level = 0;
-      while (placedLabels.some((p) => p.level === level && bx < p.x + p.w + 4 && bx + bw + 4 > p.x)) level++;
-      placedLabels.push({ x: bx, w: bw, level });
-      medLabels.push({ x: bx, y: T + 22 + level * (bh + 6), w: bw, h: bh, title, sub: e.sub });
     });
 
     // segments with gaps for missing data
@@ -754,8 +768,13 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       }
       if (state.highlightNoteIndex === r.i) return;
     });
-    // medication labels on top of the series so points never cover the text
+    // medication labels in the strip above the plot, each with a small
+    // leader line down to its dashed marker line and diamond
     medLabels.forEach((lb) => {
+      const lx = Math.max(lb.x + 8, Math.min(lb.ex, lb.x + lb.w - 8));
+      const yb = lb.y + lb.h, ym = T - 7;
+      mk("path", { d: "M" + lx + " " + yb + " L" + lx + " " + ym + " L" + lb.ex + " " + ym + " L" + lb.ex + " " + (T + 1),
+        fill: "none", stroke: C.med, "stroke-width": 1.2, opacity: 0.85 }, svg);
       mk("rect", { x: lb.x, y: lb.y, width: lb.w, height: lb.h, rx: 7, fill: dark ? "#1d242c" : "#ffffff", stroke: C.med, "stroke-width": 1, opacity: 0.96 }, svg);
       const t1 = mk("text", { x: lb.x + 7, y: lb.y + 15, "text-anchor": "start", "font-size": 11, fill: C.med, "font-weight": 700 }, svg);
       t1.textContent = lb.title;
