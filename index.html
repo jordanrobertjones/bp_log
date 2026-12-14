@@ -302,7 +302,7 @@
       <button class="tgl" id="tgSys" aria-pressed="true"><span class="sw line" style="background:var(--sys)"></span> Systolic</button>
       <button class="tgl" id="tgDia" aria-pressed="true"><span class="sw line" style="background:var(--dia)"></span> Diastolic</button>
       <button class="tgl" id="tgPulse" aria-pressed="false"><span class="sw line" style="background:var(--pulse)"></span> Pulse</button>
-      <button class="tgl" id="tgTrend" aria-pressed="true"><span class="sw line" style="background:var(--trend);height:2px"></span> Trend</button>
+      <button class="tgl" id="tgTrend" aria-pressed="true"><span class="sw line" style="background:linear-gradient(90deg,var(--sys),var(--dia));height:3px"></span> Trend</button>
     </div>
   </div>
 
@@ -317,7 +317,7 @@
     </div>
     <div class="pinned" id="pinned"></div>
     <div id="medBanner"></div>
-    <p class="legend-note">Hollow dots mark readings with notes; red diamonds mark notes about med changes. Red dashed lines mark medication start dates. Hover or tap for details; tap a marked point to pin it.</p>
+    <p class="legend-note">The thick red and blue curves trace the smoothed average of nearby readings, running through the middle of the dots; the faint band between them is the systolic-to-diastolic range, and the dots are the individual readings. Turn Trend off for the raw point-to-point lines. Hollow dots mark readings with notes; red diamonds mark notes about med changes. Red dashed lines mark medication start dates. Hover or tap for details; tap a marked point to pin it.</p>
   </div>
 
   <div class="stats" id="statsRow"></div>
@@ -633,22 +633,114 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     };
     const dim = (isThemeHit) => (state.theme === "all" || isThemeHit ? 1 : 0.25);
 
-    // series
-    const grp = mk("g", {}, svg);
-    segs.forEach((seg) => {
-      if (state.showSys) line(seg.map((r) => [X(r.ms), Y(r.s)]), C.sys, 1.4);
-      if (state.showDia) line(seg.map((r) => [X(r.ms), Y(r.di)]), C.dia, 1.4);
-      if (state.showPulse && YP) {
-        const ps = seg.filter((r) => r.p != null);
-        if (ps.length > 1) line(ps.map((r) => [X(r.ms), YP(r.p)]), C.pulse, 1.2);
+    /* Smooth, flowy trend curves: a Gaussian-kernel local average of nearby
+       readings, so each curve runs through the middle of the dots instead of
+       zig-zagging between them. The kernel width adapts to how much time and
+       how many readings are on screen (about 1.6 days in the 30-day view,
+       about 10 weeks all-time), keeping the curve close to each session's
+       average in short views and calm over the long haul. */
+    const rowSpanDays = Math.max(1, (rows[rows.length - 1].ms - rows[0].ms) / DAY);
+    const sigmaMs = Math.min(120, Math.max(0.6, 0.35 * rowSpanDays / Math.sqrt(rows.length))) * DAY;
+    const smoothedPts = (seg, key, yFn) => {
+      const src = seg.filter((r) => r[key] != null);
+      if (src.length < 2) return null;
+      const t0 = src[0].ms, t1 = src[src.length - 1].ms;
+      if (t1 === t0) { // one session only: a short tick at its average
+        const avg = mean(src.map((r) => r[key]));
+        return [[X(t0) - 10, yFn(avg)], [X(t0) + 10, yFn(avg)]];
       }
-    });
-    // points (small) for density context at low count
-    if (rows.length <= 300) {
-      rows.forEach((r) => {
-        if (state.showSys) mk("circle", { cx: X(r.ms), cy: Y(r.s), r: 1.6, fill: C.sys, opacity: 0.8 }, grp);
-        if (state.showDia) mk("circle", { cx: X(r.ms), cy: Y(r.di), r: 1.6, fill: C.dia, opacity: 0.8 }, grp);
+      const n = Math.max(16, Math.min(240, Math.round((X(t1) - X(t0)) / 5)));
+      const pts = [];
+      for (let i = 0; i <= n; i++) {
+        const t = t0 + ((t1 - t0) * i) / n;
+        let num = 0, den = 0, near = src[0], nearD = Infinity;
+        for (const r of src) {
+          const dt = r.ms - t, adt = Math.abs(dt);
+          if (adt < nearD) { nearD = adt; near = r; }
+          if (adt > 4 * sigmaMs) continue;
+          const w = Math.exp(-0.5 * (dt / sigmaMs) * (dt / sigmaMs));
+          num += w * r[key]; den += w;
+        }
+        pts.push([X(t), yFn(den > 1e-9 ? num / den : near[key])]);
+      }
+      return pts;
+    };
+    // Catmull-Rom spline as cubic Beziers, control points clamped so the
+    // curve never overshoots past the values it is smoothing.
+    const curveSegs = (pts) => {
+      if (pts.length < 3) return " L" + round1(pts[1][0]).toFixed(1) + " " + round1(pts[1][1]).toFixed(1);
+      let d = "";
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+        const loY = Math.min(p1[1], p2[1]), hiY = Math.max(p1[1], p2[1]);
+        const clampY = (y) => Math.max(loY, Math.min(hiY, y));
+        const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = clampY(p1[1] + (p2[1] - p0[1]) / 6);
+        const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = clampY(p2[1] - (p3[1] - p1[1]) / 6);
+        d += " C" + round1(c1x).toFixed(1) + " " + round1(c1y).toFixed(1) + " " +
+             round1(c2x).toFixed(1) + " " + round1(c2y).toFixed(1) + " " +
+             round1(p2[0]).toFixed(1) + " " + round1(p2[1]).toFixed(1);
+      }
+      return d;
+    };
+    const curveD = (pts) => "M" + round1(pts[0][0]).toFixed(1) + " " + round1(pts[0][1]).toFixed(1) + curveSegs(pts);
+    const bandD = (top, bot) => {
+      const rev = bot.slice().reverse();
+      return curveD(top) + " L" + round1(rev[0][0]).toFixed(1) + " " + round1(rev[0][1]).toFixed(1) + curveSegs(rev) + " Z";
+    };
+    const surface = dark ? "#161b21" : "#ffffff";
+    const drawCurve = (pts, color, w, opacity, halo) => {
+      if (!pts || pts.length < 2) return;
+      if (halo) mk("path", { d: curveD(pts), fill: "none", stroke: surface, "stroke-width": w + 2.8,
+        opacity: dark ? 0.4 : 0.55, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+      mk("path", { d: curveD(pts), fill: "none", stroke: color, "stroke-width": w, opacity,
+        "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+    };
+    // Individual readings stay visible as dots, secondary to the curves.
+    const drawDots = () => {
+      const grp = mk("g", {}, svg);
+      const r = rows.length <= 60 ? 2.6 : rows.length <= 300 ? 1.9 : 1.25;
+      const op = rows.length <= 60 ? 0.55 : rows.length <= 300 ? 0.45 : 0.35;
+      const dot = (cx, cy, fill) => mk("circle", { cx, cy, r, fill, opacity: op,
+        ...(rows.length <= 300 ? { stroke: surface, "stroke-width": 0.7 } : {}) }, grp);
+      rows.forEach((row) => {
+        if (state.showSys) dot(X(row.ms), Y(row.s), C.sys);
+        if (state.showDia) dot(X(row.ms), Y(row.di), C.dia);
       });
+    };
+
+    if (state.showTrend) {
+      const curves = segs.map((seg) => ({
+        sys: state.showSys ? smoothedPts(seg, "s", Y) : null,
+        dia: state.showDia ? smoothedPts(seg, "di", Y) : null,
+        pulse: state.showPulse && YP ? smoothedPts(seg, "p", YP) : null,
+      }));
+      // The systolic-to-diastolic range recedes into the background as a
+      // faint wash between the two smoothed curves.
+      if (state.showSys && state.showDia) {
+        const defs = mk("defs", {}, svg);
+        const grad = mk("linearGradient", { id: "bpRangeGrad", x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+        mk("stop", { offset: "0%", "stop-color": C.sys, "stop-opacity": dark ? 0.14 : 0.1 }, grad);
+        mk("stop", { offset: "50%", "stop-color": dark ? "#8f98a3" : "#8a928f", "stop-opacity": dark ? 0.07 : 0.045 }, grad);
+        mk("stop", { offset: "100%", "stop-color": C.dia, "stop-opacity": dark ? 0.14 : 0.1 }, grad);
+        curves.forEach((c) => {
+          if (c.sys && c.dia) mk("path", { d: bandD(c.sys, c.dia), fill: "url(#bpRangeGrad)", stroke: "none" }, svg);
+        });
+      }
+      drawDots();
+      curves.forEach((c) => drawCurve(c.pulse, C.pulse, 1.6, 0.75, false));
+      curves.forEach((c) => drawCurve(c.dia, C.dia, 3.2, 0.95, true));
+      curves.forEach((c) => drawCurve(c.sys, C.sys, 3.2, 0.95, true));
+    } else {
+      // Trend off: the raw point-to-point lines.
+      segs.forEach((seg) => {
+        if (state.showSys) line(seg.map((r) => [X(r.ms), Y(r.s)]), C.sys, 1.4);
+        if (state.showDia) line(seg.map((r) => [X(r.ms), Y(r.di)]), C.dia, 1.4);
+        if (state.showPulse && YP) {
+          const ps = seg.filter((r) => r.p != null);
+          if (ps.length > 1) line(ps.map((r) => [X(r.ms), YP(r.p)]), C.pulse, 1.2);
+        }
+      });
+      drawDots();
     }
     // noted points
     rows.forEach((r) => {
@@ -1251,7 +1343,7 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     // trend
     else if (has("trend", "better", "worse", "improving", "rising", "falling", "direction")) {
       const tr = trendText(st.slopeY, st.n);
-      html += "<p>In " + esc(label) + ", systolic is <strong>" + esc(tr.t) + "</strong> across " + st.n + " readings. The trend line on the chart shows the fitted direction; hover any point for the day's context.</p>";
+      html += "<p>In " + esc(label) + ", systolic is <strong>" + esc(tr.t) + "</strong> across " + st.n + " readings. The thick curves on the chart trace the smoothed average of nearby readings; hover any point for the day's context.</p>";
     }
     // pulse
     else if (has("pulse", "heart rate", "bpm")) {
