@@ -317,7 +317,7 @@
     </div>
     <div class="pinned" id="pinned"></div>
     <div id="medBanner"></div>
-    <p class="legend-note">The thick red and blue curves trace the smoothed average of nearby readings, running through the middle of the dots; the faint band between them is the systolic-to-diastolic range, and the dots are the individual readings. Turn Trend off for the raw point-to-point lines. Hollow dots mark readings with notes; red diamonds mark notes about med changes. Red dashed lines mark medication start dates. Hover or tap for details; tap a marked point to pin it.</p>
+    <p class="legend-note">The thick red and blue curves trace the smoothed average of nearby readings, running through the middle of the dots and carrying smoothly across stretches with no readings; the faint band between them is the systolic-to-diastolic range, and the dots are the individual readings. Turn Trend off for the raw point-to-point lines. Hollow dots mark readings with notes; red diamonds mark notes about med changes. Red dashed lines mark medication start dates. Hover or tap for details; tap a marked point to pin it.</p>
   </div>
 
   <div class="stats" id="statsRow"></div>
@@ -633,7 +633,9 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       t.textContent = r.label;
     });
 
-    // segments with gaps for missing data
+    // Segments split at long stretches with no readings. The raw
+    // point-to-point lines (Trend off) still break there; the smooth
+    // trend curves bridge across instead (see continuousPts below).
     const breakGap = Math.max(14, spanDays / 40) * DAY;
     const segs = [[]];
     rows.forEach((r, k) => {
@@ -679,6 +681,47 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       }
       return pts;
     };
+    /* One continuous trend curve across the whole range. Readings are not
+       taken every day, so a stretch with none (say Oct 23 to Nov 10, 2026)
+       is treated like a few missed days: the time axis stays true, and the
+       curve flows smoothly from the smoothed level before the gap to the
+       smoothed level after it instead of breaking. Stretches are split
+       where the kernel has essentially no support across the gap (beyond
+       4 sigma, and never wider than the raw-line break), each stretch is
+       smoothed exactly as before, and consecutive stretches are joined
+       with a smoothstep bridge sampled across the gap. A lone session
+       between gaps joins at its average. */
+    const continuousPts = (key, yFn) => {
+      const src = rows.filter((r) => r[key] != null);
+      if (!src.length) return null;
+      if (src[0].ms === src[src.length - 1].ms) { // one session only: a short tick at its average
+        const avg = mean(src.map((r) => r[key]));
+        return [[X(src[0].ms) - 10, yFn(avg)], [X(src[0].ms) + 10, yFn(avg)]];
+      }
+      const bridgeGap = Math.min(breakGap, 4 * sigmaMs);
+      const parts = [[]];
+      src.forEach((r, k) => {
+        if (k > 0 && r.ms - src[k - 1].ms > bridgeGap) parts.push([]);
+        parts[parts.length - 1].push(r);
+      });
+      let pts = [];
+      parts.forEach((part) => {
+        const segPts = part[0].ms === part[part.length - 1].ms
+          ? [[X(part[0].ms), yFn(mean(part.map((r) => r[key])))]]
+          : smoothedPts(part, key, yFn);
+        if (!segPts || !segPts.length) return;
+        if (pts.length) {
+          const a = pts[pts.length - 1], b = segPts[0];
+          const m = Math.max(2, Math.min(80, Math.round((b[0] - a[0]) / 5)));
+          for (let i = 1; i < m; i++) {
+            const u = i / m, s = u * u * (3 - 2 * u); // smoothstep: eases out of one level, into the next
+            pts.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * s]);
+          }
+        }
+        pts = pts.concat(segPts);
+      });
+      return pts.length >= 2 ? pts : null;
+    };
     // Catmull-Rom spline as cubic Beziers, control points clamped so the
     // curve never overshoots past the values it is smoothing.
     const curveSegs = (pts) => {
@@ -723,11 +766,11 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     };
 
     if (state.showTrend) {
-      const curves = segs.map((seg) => ({
-        sys: state.showSys ? smoothedPts(seg, "s", Y) : null,
-        dia: state.showDia ? smoothedPts(seg, "di", Y) : null,
-        pulse: state.showPulse && YP ? smoothedPts(seg, "p", YP) : null,
-      }));
+      const curve = {
+        sys: state.showSys ? continuousPts("s", Y) : null,
+        dia: state.showDia ? continuousPts("di", Y) : null,
+        pulse: state.showPulse && YP ? continuousPts("p", YP) : null,
+      };
       // The systolic-to-diastolic range recedes into the background as a
       // faint wash between the two smoothed curves.
       if (state.showSys && state.showDia) {
@@ -736,14 +779,12 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
         mk("stop", { offset: "0%", "stop-color": C.sys, "stop-opacity": dark ? 0.14 : 0.1 }, grad);
         mk("stop", { offset: "50%", "stop-color": dark ? "#8f98a3" : "#8a928f", "stop-opacity": dark ? 0.07 : 0.045 }, grad);
         mk("stop", { offset: "100%", "stop-color": C.dia, "stop-opacity": dark ? 0.14 : 0.1 }, grad);
-        curves.forEach((c) => {
-          if (c.sys && c.dia) mk("path", { d: bandD(c.sys, c.dia), fill: "url(#bpRangeGrad)", stroke: "none" }, svg);
-        });
+        if (curve.sys && curve.dia) mk("path", { d: bandD(curve.sys, curve.dia), fill: "url(#bpRangeGrad)", stroke: "none" }, svg);
       }
       drawDots();
-      curves.forEach((c) => drawCurve(c.pulse, C.pulse, 1.6, 0.75, false));
-      curves.forEach((c) => drawCurve(c.dia, C.dia, 3.2, 0.95, true));
-      curves.forEach((c) => drawCurve(c.sys, C.sys, 3.2, 0.95, true));
+      drawCurve(curve.pulse, C.pulse, 1.6, 0.75, false);
+      drawCurve(curve.dia, C.dia, 3.2, 0.95, true);
+      drawCurve(curve.sys, C.sys, 3.2, 0.95, true);
     } else {
       // Trend off: the raw point-to-point lines.
       segs.forEach((seg) => {
