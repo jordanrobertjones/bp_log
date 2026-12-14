@@ -176,6 +176,11 @@
     .med-banner .mb-title { font-weight: 600; font-size: 14px; line-height: 1.35; }
     .med-banner .mb-detail { font-size: 13px; color: var(--ink-2); line-height: 1.45; margin-top: 2px; }
     .med-banner .mb-date { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+    @media (max-width: 640px) {
+      .med-banner { flex-wrap: wrap; }
+      .med-banner > div { flex: 1 1 calc(100% - 28px) !important; }
+      .med-banner .mb-date { margin-left: 28px; }
+    }
 
     /* stats */
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
@@ -312,7 +317,7 @@
     </div>
     <div class="pinned" id="pinned"></div>
     <div id="medBanner"></div>
-    <p class="legend-note">Hollow dots mark readings with notes; red diamonds mark notes about med changes. A red dashed line marks a medication start date. Hover or tap for details; tap a marked point to pin it.</p>
+    <p class="legend-note">Hollow dots mark readings with notes; red diamonds mark notes about med changes. Red dashed lines mark medication start dates. Hover or tap for details; tap a marked point to pin it.</p>
   </div>
 
   <div class="stats" id="statsRow"></div>
@@ -412,9 +417,10 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     } else { r.medchange = false; r.sent = null; }
   });
 
-  /* Medication start events shown on the chart even without a BP reading that day */
+  /* Medication change events shown on the chart even without a BP reading that day */
   const MED_EVENTS = [
-    { d: "2026-12-04", label: "Olmesartan started, 40 mg at bedtime, Dec 4", detail: "Olmesartan started, 40 mg at bedtime, Dec 4 — first dose taken the night of Friday, December 4, 2026, reported Saturday, December 5 at 12:26 AM with photos of the olmesartan bottle." }
+    { d: "2026-11-23", title: "Hydrochlorothiazide started", sub: "Nov 23", label: "Hydrochlorothiazide started, Nov 23", detail: "Hydrochlorothiazide started on Monday, November 23, 2026.", bannerDate: "Mon, Nov 23, 2026" },
+    { d: "2026-12-04", title: "Olmesartan started", sub: "40 mg at bedtime · Dec 4", label: "Olmesartan started, 40 mg at bedtime, Dec 4", detail: "Olmesartan started, 40 mg at bedtime, Dec 4 — first dose taken the night of Friday, December 4, 2026, reported Saturday, December 5 at 12:26 AM with photos of the olmesartan bottle.", bannerDate: "Fri, Dec 4, 2026<br>Reported Dec 5, 12:26 AM" }
   ];
   MED_EVENTS.forEach((e) => { e.ms = msOf(e.d); });
 
@@ -594,23 +600,23 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     });
 
     // medication start events: vertical dashed line + label
+    const placedLabels = [];
+    const medLabels = [];
     evts.forEach((e) => {
       const ex = X(e.ms);
       if (ex < L - 2 || ex > W - R + 2) return;
       mk("line", { x1: ex, y1: T, x2: ex, y2: T + ph, stroke: C.med, "stroke-width": 1.8, "stroke-dasharray": "6,4", opacity: 0.95 }, svg);
       // diamond at top of line
       mk("path", { d: "M" + ex + " " + (T + 2) + " L" + (ex + 7) + " " + (T + 10) + " L" + ex + " " + (T + 18) + " L" + (ex - 7) + " " + (T + 10) + " Z", fill: C.med, stroke: dark ? "#161b21" : "#ffffff", "stroke-width": 1.2 }, svg);
-      const nearRight = ex > W - R - 170;
-      const anchor = nearRight ? "end" : "start";
-      const lx = nearRight ? ex - 10 : ex + 10;
-      // label background
-      const bw = 168, bh = 36;
-      const bx = nearRight ? lx - bw : lx;
-      const bg = mk("rect", { x: bx, y: T + 22, width: bw, height: bh, rx: 7, fill: dark ? "#1d242c" : "#ffffff", stroke: C.med, "stroke-width": 1, opacity: 0.96 }, svg);
-      const t1 = mk("text", { x: lx + (nearRight ? -6 : 6), y: T + 37, "text-anchor": anchor, "font-size": 11, fill: C.med, "font-weight": 700 }, svg);
-      t1.textContent = "◆ Olmesartan started";
-      const t2 = mk("text", { x: lx + (nearRight ? -6 : 6), y: T + 51, "text-anchor": anchor, "font-size": 10.5, fill: C.text }, svg);
-      t2.textContent = "40 mg at bedtime · Dec 4";
+      // label background, sized to its text and kept inside the plot;
+      // stagger down a row when labels would otherwise overlap
+      const title = "◆ " + e.title;
+      const bw = Math.min(pw, Math.max(168, Math.ceil(Math.max(title.length * 6.7, e.sub.length * 6.4) + 14))), bh = 36;
+      const bx = Math.max(L, Math.min(ex + 10, W - R - bw));
+      let level = 0;
+      while (placedLabels.some((p) => p.level === level && bx < p.x + p.w + 4 && bx + bw + 4 > p.x)) level++;
+      placedLabels.push({ x: bx, w: bw, level });
+      medLabels.push({ x: bx, y: T + 22 + level * (bh + 6), w: bw, h: bh, title, sub: e.sub });
     });
 
     // segments with gaps for missing data
@@ -655,6 +661,14 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
         mk("circle", { cx: X(r.ms), cy: Y(r.s), r: 5.2, fill: "none", stroke: C.mark, "stroke-width": 1.5, opacity: 0.55 }, g);
       }
       if (state.highlightNoteIndex === r.i) return;
+    });
+    // medication labels on top of the series so points never cover the text
+    medLabels.forEach((lb) => {
+      mk("rect", { x: lb.x, y: lb.y, width: lb.w, height: lb.h, rx: 7, fill: dark ? "#1d242c" : "#ffffff", stroke: C.med, "stroke-width": 1, opacity: 0.96 }, svg);
+      const t1 = mk("text", { x: lb.x + 7, y: lb.y + 15, "text-anchor": "start", "font-size": 11, fill: C.med, "font-weight": 700 }, svg);
+      t1.textContent = lb.title;
+      const t2 = mk("text", { x: lb.x + 7, y: lb.y + 29, "text-anchor": "start", "font-size": 10.5, fill: C.text }, svg);
+      t2.textContent = lb.sub;
     });
     // pinned highlight
     if (state.hl != null) {
@@ -731,7 +745,7 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
 
     const st = statsFor(rows);
     $("#chartSub").textContent = st.n + " readings · " + fmtDs(st.from) + " – " + fmtDs(st.to) +
-      (evts.length ? " · ◆ olmesartan started Dec 4" : "") +
+      (evts.length ? " · ◆ " + evts.map((e) => e.title.toLowerCase() + " " + fmtDs(e.d)).join(" · ◆ ") : "") +
       (state.theme !== "all" ? " · theme: " + THEME_LABEL[state.theme] : "");
     $("#chartTitle").textContent = rangeLabel() + (state.theme !== "all" ? " — " + THEME_LABEL[state.theme] : "");
     renderMedBanner();
@@ -741,16 +755,16 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
     const el = $("#medBanner");
     if (!el) return;
     const evts = eventsInRange(state.from, state.to);
-    // Always surface the Dec 4 start just below the chart so it is visible even in narrow ranges;
-    // when it is inside the range it is also drawn as a line on the chart itself.
+    // Always surface the medication starts just below the chart so they are visible even in narrow ranges;
+    // when one is inside the range it is also drawn as a line on the chart itself.
     const show = evts.length ? evts : MED_EVENTS;
     const inRange = evts.length > 0;
     el.innerHTML = show.map((e) =>
       '<div class="med-banner" role="note" aria-label="Medication change">' +
       '<span class="diamond" aria-hidden="true">◆</span>' +
-      '<div style="flex:1;min-width:0"><div class="mb-title">' + esc(e.label) + (inRange ? "" : ' <span style="font-weight:400;color:var(--ink-2)">(outside this range — extend To date to Dec 4 to see it on the chart)</span>') + '</div>' +
+      '<div style="flex:1;min-width:0"><div class="mb-title">' + esc(e.label) + (inRange ? "" : ' <span style="font-weight:400;color:var(--ink-2)">(outside this range)</span>') + '</div>' +
       '<div class="mb-detail">' + esc(e.detail) + '</div></div>' +
-      '<span class="mb-date">Fri, Dec 4, 2026<br>Reported Dec 5, 12:26 AM</span>' +
+      '<span class="mb-date">' + e.bannerDate + '</span>' +
       '</div>'
     ).join("");
   }
@@ -1167,12 +1181,12 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       }
     }
     // medications
-    else if (has("med", "pill", "lisinopril", "losartan", "olmesartan", "valsartan", "amlodipine", "dose", "beet")) {
+    else if (has("med", "pill", "lisinopril", "losartan", "olmesartan", "hydrochlorothiazide", "valsartan", "amlodipine", "dose", "beet")) {
       const meds = rows.filter((r) => r.tags.indexOf("meds") >= 0).sort((a, b) => (a.d > b.d ? 1 : a.d < b.d ? -1 : a.i - b.i));
-      const evtsQ = MED_EVENTS.filter((e) => /olmesartan/i.test(q) || has("med", "pill", "dose"));
+      const evtsQ = MED_EVENTS.filter((e) => has("med", "pill", "dose") || e.title.toLowerCase().split(" ").some((w) => w.length > 3 && lo.indexOf(w) >= 0));
       if (evtsQ.length) {
-        html += "<p><strong>Medication start:</strong></p><ul>" +
-          evtsQ.map((e) => "<li><strong>" + esc(fmtD(e.d)) + " " + esc(e.t) + "</strong> — " + esc(e.detail) + "</li>").join("") + "</ul>";
+        html += "<p><strong>Medication starts:</strong></p><ul>" +
+          evtsQ.map((e) => "<li><strong>" + esc(fmtD(e.d)) + "</strong> — " + esc(e.detail) + "</li>").join("") + "</ul>";
       }
       if (!meds.length && !evtsQ.length) html += "<p>No medication mentions in " + esc(label) + ".</p>";
       else if (meds.length) {
@@ -1319,9 +1333,10 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
 
   /* ---------- init ---------- */
   $("#fromDate").value = state.from; $("#toDate").value = state.to;
-  $("#dataLine").textContent = BP_ROWS.length + " readings · " + fmtD(MIN_D) + " – " + fmtD(MAX_D) + " · " + BP_NOTES.length + " unique notes · ◆ olmesartan started Dec 4, 2026";
+  $("#dataLine").textContent = BP_ROWS.length + " readings · " + fmtD(MIN_D) + " – " + fmtD(MAX_D) + " · " + BP_NOTES.length + " unique notes · ◆ " +
+    MED_EVENTS.map((e) => e.title.toLowerCase() + " " + fmtD(e.d)).join(" · ◆ ");
   $("#foot").innerHTML = "Built from the blood pressure log: <code>" + BP_ROWS.length + "</code> readings, <code>" +
-    fmtD(MIN_D) + "</code> through <code>" + fmtD(MAX_D) + "</code>, plus a medication marker on <code>Dec 4, 2026</code> for olmesartan started, 40 mg at bedtime. Note themes and sentiment are keyword guesses from the log's own notes — take them as a lens, not a diagnosis. " +
+    fmtD(MIN_D) + "</code> through <code>" + fmtD(MAX_D) + "</code>, plus medication markers on <code>Nov 23, 2026</code> for hydrochlorothiazide started and <code>Dec 4, 2026</code> for olmesartan started, 40 mg at bedtime. Note themes and sentiment are keyword guesses from the log's own notes — take them as a lens, not a diagnosis. " +
     "Pulse was recorded on <code>" + BP_ROWS.filter((r) => r.p != null).length + "</code> readings; times on <code>" + BP_ROWS.filter((r) => r.t).length + "</code>.";
   renderAll();
 })();
