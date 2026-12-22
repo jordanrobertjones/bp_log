@@ -807,6 +807,9 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       } else if (state.showSys) {
         mk("circle", { cx: X(r.ms), cy: Y(r.s), r: 5.2, fill: "none", stroke: C.mark, "stroke-width": 1.5, opacity: 0.55 }, g);
       }
+      if (state.showDia) {
+        mk("circle", { cx: X(r.ms), cy: Y(r.di), r: 5.2, fill: "none", stroke: C.mark, "stroke-width": 1.5, opacity: 0.55 }, g);
+      }
       if (state.highlightNoteIndex === r.i) return;
     });
     // medication labels in the strip above the plot, each with a small
