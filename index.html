@@ -620,10 +620,10 @@ const BP_ROWS=[{"d":"2012-09-10","t":null,"s":159,"di":100,"p":null,"n":0},{"d":
       mk("line", { x1: X(t), y1: T + ph, x2: X(t), y2: T + ph + 4, stroke: C.grid }, svg);
     }
 
-    // reference lines: 140 / 90 (flag), 120 / 80 (guideline)
+    // reference lines: 120 / 80
     const refs = [
-      { v: 140, label: "140", strong: true }, { v: 120, label: "120", strong: false },
-      { v: 90, label: "90", strong: true }, { v: 80, label: "80", strong: false },
+      { v: 120, label: "120", strong: true },
+      { v: 80, label: "80", strong: true },
     ];
     refs.forEach((r) => {
       if (r.v < ymin || r.v > ymax) return;
